@@ -2094,6 +2094,104 @@ String pinesJson() {
 
 }
 
+// Valida, guarda en la NVS y aplica los pines nuevos.
+bool aplicarPines(const uint8_t nuevos[4]) {
+
+  if (!pinesValidos(nuevos)) return false;
+
+  bool iguales = true;
+
+  for (int i = 0; i < 4; i++) {
+
+    if (nuevos[i] != SERVO_PINS[i]) iguales = false;
+
+  }
+
+  if (!iguales) {
+
+    for (int i = 0; i < 4; i++) SERVO_PINS[i] = nuevos[i];
+
+    memoria.putBytes("pines", SERVO_PINS, 4);
+
+    conectarServos();
+
+  }
+
+  return true;
+
+}
+
+
+// =====================================================
+//  4c. COMANDO DE PINES POR EL CABLE USB
+//  La app envia "P:4,5,6,7" justo despues de subir el
+//  codigo, para que la placa quede con tus pines.
+// =====================================================
+
+String lineaUsb = "";
+
+void procesarLineaUsb(Stream &puerto, String linea) {
+
+  linea.trim();
+  linea.toUpperCase();
+
+  if (!linea.startsWith("P:")) return;
+
+  uint8_t nuevos[4];
+  String resto = linea.substring(2);
+
+  for (int i = 0; i < 4; i++) {
+
+    int coma = resto.indexOf(',');
+
+    if (i < 3 && coma < 0) {
+
+      puerto.println("Pines no validos");
+      return;
+
+    }
+
+    String parte = (i < 3) ? resto.substring(0, coma) : resto;
+    int pin = parte.toInt();
+
+    if (pin < 0 || pin > 255) {
+
+      puerto.println("Pines no validos");
+      return;
+
+    }
+
+    nuevos[i] = pin;
+
+    if (i < 3) resto = resto.substring(coma + 1);
+
+  }
+
+  puerto.println(aplicarPines(nuevos) ? "Pines OK" : "Pines no validos");
+
+}
+
+void leerUsb(Stream &puerto) {
+
+  while (puerto.available()) {
+
+    char c = puerto.read();
+
+    if (c == '\n') {
+
+      procesarLineaUsb(puerto, lineaUsb);
+      lineaUsb = "";
+
+    } else if (c != '\r' && lineaUsb.length() < 40) {
+
+      lineaUsb += c;
+
+    }
+
+  }
+
+}
+
 
 // =====================================================
 //  5. CONFIGURACION DEL SERVIDOR WEB
@@ -2321,28 +2419,10 @@ void configurarServidor() {
 
     }
 
-    if (!pinesValidos(nuevos)) {
+    if (!aplicarPines(nuevos)) {
 
       server.send(400, "text/plain", "Pines no validos");
       return;
-
-    }
-
-    bool iguales = true;
-
-    for (int i = 0; i < 4; i++) {
-
-      if (nuevos[i] != SERVO_PINS[i]) iguales = false;
-
-    }
-
-    if (!iguales) {
-
-      for (int i = 0; i < 4; i++) SERVO_PINS[i] = nuevos[i];
-
-      memoria.putBytes("pines", SERVO_PINS, 4);
-
-      conectarServos();
 
     }
 
@@ -2390,6 +2470,10 @@ void setup() {
 
 
   Serial.begin(115200);
+
+#if ARDUINO_USB_CDC_ON_BOOT
+  Serial0.begin(115200);
+#endif
 
 
   delay(500);
@@ -2513,6 +2597,15 @@ void loop() {
 
 
   server.handleClient();
+
+
+  // Comandos por el cable USB. Con "USB CDC On Boot" activado
+  // (ESP32-S3), Serial es el USB nativo y Serial0 el puerto UART.
+  leerUsb(Serial);
+
+#if ARDUINO_USB_CDC_ON_BOOT
+  leerUsb(Serial0);
+#endif
 
 
   delay(1);

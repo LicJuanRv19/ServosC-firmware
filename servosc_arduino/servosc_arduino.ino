@@ -11,6 +11,8 @@
 //    P:3,5,6,9           cambia los pines de S1..S4 (admite A0..A5)
 //                        y los guarda en la EEPROM
 //
+//  Los comandos también se aceptan por el cable USB (9600 baudios).
+//
 //  Los pines de abajo son los que se usan si la EEPROM no tiene
 //  pines guardados. La app ServosC los cambia sin volver a subir
 //  el código.
@@ -31,7 +33,8 @@ byte pinesServo[4] = {3, 5, 6, 9};
 // Posiciones iniciales
 int posiciones[4] = {90, 90, 90, 90};
 
-String comando = "";
+String comando = "";     // línea que llega por Bluetooth
+String comandoUsb = "";  // línea que llega por el cable USB
 
 // Marca que indica que la EEPROM tiene pines guardados
 const byte EEPROM_MARCA = 0x5C;
@@ -96,16 +99,30 @@ void loop() {
     char caracter = bluetooth.read();
 
     if (caracter == '\n') {
-      procesarComando(comando);
+      procesarComando(comando, bluetooth, false);
       comando = "";
     }
     else if (caracter != '\r' && comando.length() < 20) {
       comando += caracter;
     }
   }
+
+  // Los mismos comandos por USB: la app envía los pines
+  // por el cable justo después de subir el código.
+  while (Serial.available()) {
+    char caracter = Serial.read();
+
+    if (caracter == '\n') {
+      procesarComando(comandoUsb, Serial, true);
+      comandoUsb = "";
+    }
+    else if (caracter != '\r' && comandoUsb.length() < 20) {
+      comandoUsb += caracter;
+    }
+  }
 }
 
-void procesarComando(String cmd) {
+void procesarComando(String cmd, Stream &salida, bool porUsb) {
 
   cmd.trim();
   cmd.toUpperCase();
@@ -144,7 +161,7 @@ void procesarComando(String cmd) {
     }
 
     if (!pinesValidos(nuevos)) {
-      bluetooth.println("Pines no validos");
+      salida.println("Pines no validos");
       return;
     }
 
@@ -152,14 +169,17 @@ void procesarComando(String cmd) {
     for (int i = 0; i < 4; i++) {
       if (nuevos[i] != pinesServo[i]) iguales = false;
     }
-    if (iguales) return;
+    if (iguales) {
+      if (porUsb) salida.println("Pines OK");
+      return;
+    }
 
     for (int i = 0; i < 4; i++) servos[i].detach();
     for (int i = 0; i < 4; i++) pinesServo[i] = nuevos[i];
     guardarPines();
     conectarServos();
 
-    bluetooth.println("Pines actualizados");
+    salida.println(porUsb ? "Pines OK" : "Pines actualizados");
     return;
   }
 

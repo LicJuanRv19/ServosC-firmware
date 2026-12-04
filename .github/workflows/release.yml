@@ -36,7 +36,7 @@ jobs:
           cp build/avr/servosc_arduino.ino.hex out/servosc_avr.hex
 
           arduino-cli compile -b esp32:esp32:esp32 --output-dir build/esp32 servosc_esp32
-          arduino-cli compile -b esp32:esp32:esp32s3 --output-dir build/esp32s3 servosc_esp32
+          arduino-cli compile -b esp32:esp32:esp32s3:CDCOnBoot=cdc --output-dir build/esp32s3 servosc_esp32
           boot_app0=$(find ~/.arduino15 -name boot_app0.bin | head -n 1)
 
           # Imagen única desde 0x0 (sin relleno hasta el tamaño de la flash).
