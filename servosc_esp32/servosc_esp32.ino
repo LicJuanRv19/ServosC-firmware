@@ -1,7 +1,6 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <WebServer.h>
-#include <ESP32Servo.h>
 #include <Preferences.h>
 #include "driver/gpio.h"
 
@@ -39,8 +38,10 @@ uint8_t SERVO_PINS[4] = {
   4, 5, 6, 7
 };
 
-// Objetos de los servos
-Servo servos[4];
+// Pines conectados en este momento (para soltarlos al cambiar)
+int pinesActivos[4] = {
+  -1, -1, -1, -1
+};
 
 // Posiciones iniciales
 int servoAngles[4] = {
@@ -53,6 +54,58 @@ int servoAngles[4] = {
 
 const int SERVO_MIN_US = 1000;
 const int SERVO_MAX_US = 2000;
+
+
+// =====================================================
+//  2b. SEÑAL DE LOS SERVOS CON EL PWM DEL ESP32 (LEDC)
+//  Sin librerías externas: funciona con el core
+//  esp32 2.x y 3.x, en ESP32 y en ESP32-S3.
+// =====================================================
+
+const int SERVO_HZ = 50;     // periodo de 20 ms
+const int SERVO_BITS = 14;   // resolución: 0..16383
+
+uint32_t dutyDesdeUs(int us) {
+
+  return (uint32_t) us * ((1UL << SERVO_BITS) - 1) / 20000UL;
+
+}
+
+bool servoConectar(int id, int pin) {
+
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  return ledcAttach(pin, SERVO_HZ, SERVO_BITS);
+#else
+  ledcSetup(id, SERVO_HZ, SERVO_BITS);
+  ledcAttachPin(pin, id);
+  return true;
+#endif
+
+}
+
+void servoSoltar(int id, int pin) {
+
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  ledcDetach(pin);
+#else
+  ledcDetachPin(pin);
+#endif
+
+}
+
+void servoEscribir(int id, int angulo) {
+
+  if (pinesActivos[id] < 0) return;
+
+  int us = map(angulo, 0, 180, SERVO_MIN_US, SERVO_MAX_US);
+
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  ledcWrite(pinesActivos[id], dutyDesdeUs(us));
+#else
+  ledcWrite(id, dutyDesdeUs(us));
+#endif
+
+}
 
 
 // =====================================================
@@ -1938,7 +1991,7 @@ void moverServo(int id, int angulo) {
 
   servoAngles[id] = angulo;
 
-  servos[id].write(angulo);
+  servoEscribir(id, angulo);
 
 }
 
@@ -1992,24 +2045,28 @@ void conectarServos() {
 
   for (int i = 0; i < 4; i++) {
 
-    if (servos[i].attached()) servos[i].detach();
+    if (pinesActivos[i] >= 0) {
 
-    servos[i].setPeriodHertz(50);
+      servoSoltar(i, pinesActivos[i]);
 
-    int canal = servos[i].attach(
-      SERVO_PINS[i],
-      SERVO_MIN_US,
-      SERVO_MAX_US
-    );
+      pinesActivos[i] = -1;
 
-    if (canal < 0) {
+    }
+
+  }
+
+  for (int i = 0; i < 4; i++) {
+
+    if (!servoConectar(i, SERVO_PINS[i])) {
 
       Serial.print("Error al conectar servo ");
       Serial.println(i + 1);
 
     } else {
 
-      servos[i].write(servoAngles[i]);
+      pinesActivos[i] = SERVO_PINS[i];
+
+      servoEscribir(i, servoAngles[i]);
 
       Serial.print("Servo ");
       Serial.print(i + 1);
@@ -2347,19 +2404,6 @@ void setup() {
   Serial.println("     ServosC · ESP32");
 
   Serial.println("================================");
-
-
-  // ---------------------------------------------------
-  // INICIALIZAR TEMPORIZADORES PWM
-  // ---------------------------------------------------
-
-  ESP32PWM::allocateTimer(0);
-
-  ESP32PWM::allocateTimer(1);
-
-  ESP32PWM::allocateTimer(2);
-
-  ESP32PWM::allocateTimer(3);
 
 
   // ---------------------------------------------------

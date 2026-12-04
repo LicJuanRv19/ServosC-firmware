@@ -5,7 +5,7 @@ Firmware de la app **ServosC** para controlar un brazo de 4 servos.
 | Carpeta | Placa | Conexión |
 |---|---|---|
 | `servosc_arduino` | Arduino Uno / Nano | Bluetooth HC-05 / HC-06 (D10/D11, 9600 baudios) |
-| `servosc_esp32` | ESP32 / ESP32-S3 | WiFi propio `GarraRobotica` → http://192.168.4.1 |
+| `servosc_esp32` | ESP32 / ESP32-S3 | WiFi propio `GarraRobotica` → http://192.168.4.1 (sin librerías externas: PWM LEDC) |
 
 Los pines de los servos se cambian desde la app sin volver a subir el código
 (se guardan en la EEPROM o en la memoria NVS).
