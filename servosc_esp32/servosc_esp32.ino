@@ -15,6 +15,9 @@
 //    /move?a=90&b=90&c=90&d=90   mueve los 4 servos (0-180)
 //    /pins?a=4&b=5&c=6&d=7       cambia los GPIO de S1..S4
 //                                y los guarda en la memoria NVS
+//    /wifi?ssid=Garra2&pass=clave123
+//                                cambia el nombre y la clave de
+//                                la red (se aplica al reiniciar)
 // =====================================================
 
 
@@ -22,8 +25,16 @@
 //  1. CONFIGURACION WIFI
 // =====================================================
 
+// Red por defecto. Si la app ServosC le dio a la placa un nombre
+// y una clave propios (para usar varios ESP32 a la vez sin que
+// choquen sus redes), esos se guardan en la memoria NVS y tienen
+// prioridad sobre estos dos valores.
 const char* WIFI_SSID = "GarraRobotica";
 const char* WIFI_PASSWORD = "garra1234";
+
+// Red en uso (la de la NVS o la de arriba)
+String redNombre = WIFI_SSID;
+String redClave = WIFI_PASSWORD;
 
 WebServer server(80);
 
@@ -2123,14 +2134,130 @@ bool aplicarPines(const uint8_t nuevos[4]) {
 
 
 // =====================================================
-//  4c. COMANDO DE PINES POR EL CABLE USB
+//  4b2. NOMBRE Y CLAVE DE LA RED WIFI (MEMORIA NVS)
+// =====================================================
+
+// Nombre: 1-32 caracteres. Clave: 8-63 caracteres (WPA2).
+bool redValida(const String &nombre, const String &clave) {
+
+  if (nombre.length() < 1 || nombre.length() > 32) return false;
+
+  if (clave.length() < 8 || clave.length() > 63) return false;
+
+  for (unsigned int i = 0; i < nombre.length(); i++) {
+
+    if ((uint8_t) nombre[i] < 32) return false;
+
+  }
+
+  for (unsigned int i = 0; i < clave.length(); i++) {
+
+    if (clave[i] < 32 || clave[i] > 126) return false;
+
+  }
+
+  return true;
+
+}
+
+void cargarRed() {
+
+  redNombre = WIFI_SSID;
+  redClave = WIFI_PASSWORD;
+
+  String nombre = memoria.getString("ssid", "");
+  String clave = memoria.getString("clave", "");
+
+  if (redValida(nombre, clave)) {
+
+    redNombre = nombre;
+    redClave = clave;
+
+  }
+
+}
+
+// Guarda la red nueva. Nombre vacio = volver a la red por defecto.
+bool guardarRed(const String &nombre, const String &clave) {
+
+  if (nombre.length() == 0) {
+
+    memoria.remove("ssid");
+    memoria.remove("clave");
+
+    return true;
+
+  }
+
+  if (!redValida(nombre, clave)) return false;
+
+  memoria.putString("ssid", nombre);
+  memoria.putString("clave", clave);
+
+  return true;
+
+}
+
+String textoJson(const String &texto) {
+
+  String json = "\"";
+
+  for (unsigned int i = 0; i < texto.length(); i++) {
+
+    char c = texto[i];
+
+    if (c == '"' || c == '\\') json += '\\';
+
+    json += c;
+
+  }
+
+  return json + "\"";
+
+}
+
+// Se pone en true al cambiar la red: el loop reinicia la placa.
+bool reiniciarPendiente = false;
+
+
+// =====================================================
+//  4c. COMANDOS POR EL CABLE USB
 //  La app envia "P:4,5,6,7" justo despues de subir el
-//  codigo, para que la placa quede con tus pines.
+//  codigo, para que la placa quede con tus pines, y
+//  "W:nombre<TAB>clave" con la red WiFi elegida
+//  ("W:" solo = red por defecto).
 // =====================================================
 
 String lineaUsb = "";
 
 void procesarLineaUsb(Stream &puerto, String linea) {
+
+  // La red distingue mayusculas: se procesa antes de convertir.
+  if (linea.startsWith("W:") || linea.startsWith("w:")) {
+
+    String resto = linea.substring(2);
+    int tab = resto.indexOf('\t');
+    String nombre = tab < 0 ? resto : resto.substring(0, tab);
+    String clave = tab < 0 ? "" : resto.substring(tab + 1);
+
+    if (!guardarRed(nombre, clave)) {
+
+      puerto.println("Red no valida");
+      return;
+
+    }
+
+    puerto.println("WiFi OK");
+
+    // Si la red cambio, reinicia para crearla con el nombre nuevo.
+    String antes = redNombre + "\t" + redClave;
+    cargarRed();
+
+    if (antes != redNombre + "\t" + redClave) reiniciarPendiente = true;
+
+    return;
+
+  }
 
   linea.trim();
   linea.toUpperCase();
@@ -2182,7 +2309,7 @@ void leerUsb(Stream &puerto) {
       procesarLineaUsb(puerto, lineaUsb);
       lineaUsb = "";
 
-    } else if (c != '\r' && lineaUsb.length() < 40) {
+    } else if (c != '\r' && lineaUsb.length() < 120) {
 
       lineaUsb += c;
 
@@ -2237,7 +2364,8 @@ void configurarServidor() {
 
       "application/json",
 
-      "{\"connected\":true,\"pins\":" + pinesJson() + "}"
+      "{\"connected\":true,\"pins\":" + pinesJson() +
+      ",\"ssid\":" + textoJson(redNombre) + "}"
 
     );
 
@@ -2432,6 +2560,29 @@ void configurarServidor() {
 
 
 
+  // CAMBIAR EL NOMBRE Y LA CLAVE DE LA RED WIFI
+  // (sin ssid = volver a la red por defecto)
+
+  server.on("/wifi", HTTP_GET, []() {
+
+    String nombre = server.hasArg("ssid") ? server.arg("ssid") : "";
+    String clave = server.hasArg("pass") ? server.arg("pass") : "";
+
+    if (!guardarRed(nombre, clave)) {
+
+      server.send(400, "text/plain", "Red no valida");
+      return;
+
+    }
+
+    server.send(200, "text/plain", "WiFi OK. Reiniciando...");
+
+    reiniciarPendiente = true;
+
+  });
+
+
+
   // PAGINAS NO ENCONTRADAS
 
   server.onNotFound([]() {
@@ -2502,6 +2653,8 @@ void setup() {
 
   conectarServos();
 
+  cargarRed();
+
 
   // ---------------------------------------------------
   // CREAR RED WIFI
@@ -2520,9 +2673,9 @@ void setup() {
 
   bool wifiOK = WiFi.softAP(
 
-    WIFI_SSID,
+    redNombre.c_str(),
 
-    WIFI_PASSWORD
+    redClave.c_str()
 
   );
 
@@ -2537,12 +2690,12 @@ void setup() {
 
     Serial.print("Red: ");
 
-    Serial.println(WIFI_SSID);
+    Serial.println(redNombre);
 
 
     Serial.print("Contrasena: ");
 
-    Serial.println(WIFI_PASSWORD);
+    Serial.println(redClave);
 
 
     Serial.print("Direccion IP: ");
@@ -2575,7 +2728,7 @@ void setup() {
 
   Serial.println("Conecta tu celular al WiFi:");
 
-  Serial.println("GarraRobotica");
+  Serial.println(redNombre);
 
   Serial.println();
 
@@ -2606,6 +2759,17 @@ void loop() {
 #if ARDUINO_USB_CDC_ON_BOOT
   leerUsb(Serial0);
 #endif
+
+
+  // Red WiFi cambiada: reinicia para crearla con el nombre nuevo
+  // (con margen para que salga la respuesta).
+  if (reiniciarPendiente) {
+
+    delay(300);
+
+    ESP.restart();
+
+  }
 
 
   delay(1);
